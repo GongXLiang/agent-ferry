@@ -40,7 +40,7 @@
 | OpenCode | `opencode` | ✓ | ✓（禁 bash 与外部目录） | ✓ |
 | DeepSeek Harness | `dsh`、`deepseek` | ✓ | ✓ | ✓ |
 | WorkBuddy | `workbuddy`、`wb` | ✓ | — | ✓ |
-| Antigravity | `antigravity`、`agy` | ✓ | — | ✓ |
+| Antigravity | `antigravity`、`agy` | ✓ | ✓ | ✓ |
 | Grok Build | `grok` | ✓ | — | ✓ |
 | Pi Agent | `pi` | ✓ | — | ✓ |
 | Kimi Code | `kimi` | — | — | ✓（`-p` 自带自动权限） |

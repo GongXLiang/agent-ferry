@@ -88,7 +88,8 @@
 | claude | `--permission-mode plan --permission-prompts none` | `--permission-mode acceptEdits --permission-prompts none` | `--dangerously-skip-permissions` |
 | opencode | `--agent plan`，拒绝 edit/bash/外部目录 | 允许 edit，拒绝 bash 与外部目录 | 全部允许（question 始终拒绝） |
 | dsh | `read-only` | `workspace-write` | `danger-full-access` |
-| workbuddy / antigravity / grok / pi | 上游的只读参数 | 不提供（无法确认能限定在工作区） | 上游的最高权限参数 |
+| workbuddy / grok / pi | 上游的只读参数 | 不提供（无法确认能限定在工作区） | 上游的最高权限参数 |
+| antigravity | `--mode plan` | 不传 `--mode`（沿用 agy 自带的 Auto，不保证限定在工作区） | `--dangerously-skip-permissions` |
 | kimi | 不提供（`-p` 自带 auto 权限） | 不提供 | 默认参数 |
 
 - Codex 非交互运行再加 `-c approval_policy=never`（`exec` 没有审批人）；续接时 `codex exec resume` 没有 `--sandbox`，改用 `-c sandbox_mode=…`。值都不带引号，避免经过 `.cmd` 时被 cmd 解析。
@@ -161,7 +162,7 @@
 - 只在 Windows 11 本机用 Python 3.14 实测（3.12 复跑）；Linux 与 3.10 依赖 CI，macOS 未验证。
 - 真实模型调用只对 Codex 做过烟测：只读联网检索（`--web-search live`）、工作区写入、续接会话各一次。Claude 运行器的命令行对照 `claude --help` 核对，真实调用时遇到独立 CLI 未登录，无法验证提示词走 stdin 的实际效果；其余 runner 只由 `--dry-run` 与假 CLI 核对。
 - 审计摘要只对 Codex 完整；Claude 部分；其他 runner 不支持。Codex 的 `file_changes` 只来自 `file_change` 事件（补丁式编辑），模型用 shell 命令写的文件只出现在 `commands` 里，所以越界检查还要看 `git status` 或对比目录。
-- workbuddy、antigravity、grok、pi 没有 `write` 级别；kimi 只有 `full`。
+- workbuddy、grok、pi 没有 `write` 级别；kimi 只有 `full`。antigravity 的 `write` 沿用 agy 自带的 Auto（不传 `--mode`）：无头模式没人批准，需要批准的操作会被拒。
 - Claude 桌面会话元数据在 Windows/Linux 的位置未验证。
 - 引导脚本与 Python 侧探测是三份实现，靠测试约束一致性；注册表与 Scoop 等分支只在本机覆盖了一部分。
 - 宿主推断只覆盖常见布局；推断不了就用平台默认。

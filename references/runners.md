@@ -18,7 +18,7 @@
 | opencode | `--agent plan`；`OPENCODE_PERMISSION` 拒绝 edit、bash、external_directory | 允许 edit；拒绝 bash、external_directory | 全部允许 |
 | dsh | `--permission-mode read-only` | `--permission-mode workspace-write` | `--permission-mode danger-full-access` |
 | workbuddy | `--permission-mode plan -y` | 不提供 | `--permission-mode bypassPermissions -y`，并设 `CODEBUDDY_IS_SANDBOX=1` |
-| antigravity | `--mode plan` | 不提供 | `--dangerously-skip-permissions` |
+| antigravity | `--mode plan` | 不传 `--mode`：沿用 agy 自带的默认档（Auto），你在 settings.json 里的 permissions 规则照常生效 | `--dangerously-skip-permissions` |
 | grok | `--permission-mode plan` | 不提供 | `--always-approve` |
 | pi | `--no-extensions --no-mcp --tools read,grep,find,ls` | 不提供 | 不加限制 |
 | kimi | 不提供 | 不提供 | 默认参数（`-p` 自带 auto 权限） |
@@ -26,6 +26,7 @@
 - 「不提供」表示无法确认该 CLI 能把写入限制在工作区内，或无法保证只读，所以直接报错，不换成更高权限。
 - OpenCode 的 `question` 始终拒绝，避免无人值守时等待输入。DSH 支持时加 `--approval-policy never`；旧版没有 `--permission-mode` 时改设 `DSH_PERMISSION_MODE`。WorkBuddy 所有级别都设 `CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS=1`。
 - 角色：`review`、`critique`、`diagnose` 固定 read，kimi 不能配给它们；`implement` 默认 write，用户明确同意时可 `--mode full`。
+- Antigravity 的 write 就是 agy 自己的 Auto：改文件和安全命令自动批准，需要人答复的操作在 `-p` 里一律被拒（结果里是 `denied_actions`，回复为空时本技能判 failed）。它不把写入限定在工作区（工作区外新建文件也会被放行），靠提示词要求它留在工作区内。Windows 上它的终端沙箱可能写不了工作区，提示词会让它用文件编辑工具改文件，命令写文件被拒时改用沙箱绕过，由 Auto 的审阅代理批准。
 
 ## Codex 专项
 

@@ -76,7 +76,7 @@ MODE_SUPPORT = {
     "opencode": MODES,
     "dsh": MODES,
     "workbuddy": ("read", "full"),
-    "antigravity": ("read", "full"),
+    "antigravity": MODES,
     "grok": ("read", "full"),
     "pi": ("read", "full"),
     "kimi": ("full",),
@@ -84,7 +84,6 @@ MODE_SUPPORT = {
 MODE_GAPS = {
     "kimi": "Kimi Code's -p mode always runs with auto permissions, so read-only or workspace-only cannot be guaranteed",
     "workbuddy": "no verified way to confine writes to the workspace",
-    "antigravity": "no verified way to confine writes to the workspace",
     "grok": "no verified way to confine writes to the workspace",
     "pi": "Pi has no path confinement, so writes cannot be limited to the workspace",
 }
@@ -367,7 +366,9 @@ def build_invocation(
         if session_id:
             argv += ["--conversation", session_id]
         argv += ["-p", prompt, "--output-format", "json"]
-        argv += ["--mode", "plan"] if mode == "read" else ["--dangerously-skip-permissions"]
+        # read: Plan mode. write: no --mode flag, so agy starts in its own default Agent Mode (Auto
+        # where available) and the user's saved settings.json rules still apply. full: skip every check.
+        argv += {"read": ["--mode", "plan"], "write": [], "full": ["--dangerously-skip-permissions"]}[mode]
         return argv, None, env
 
     if runner == "grok":

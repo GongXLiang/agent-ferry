@@ -40,7 +40,7 @@ Ferry tasks between agents: a host such as Claude Code or Codex hands **one well
 | OpenCode | `opencode` | ✓ | ✓ (no bash, no outside folders) | ✓ |
 | DeepSeek Harness | `dsh`, `deepseek` | ✓ | ✓ | ✓ |
 | WorkBuddy | `workbuddy`, `wb` | ✓ | — | ✓ |
-| Antigravity | `antigravity`, `agy` | ✓ | — | ✓ |
+| Antigravity | `antigravity`, `agy` | ✓ | ✓ | ✓ |
 | Grok Build | `grok` | ✓ | — | ✓ |
 | Pi Agent | `pi` | ✓ | — | ✓ |
 | Kimi Code | `kimi` | — | — | ✓ (`-p` always auto-approves) |

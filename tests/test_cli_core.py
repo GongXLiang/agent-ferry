@@ -27,6 +27,7 @@ WRITE_FLAGS = {
     "codex": ["--sandbox", "workspace-write", "-c", "approval_policy=never"],
     "dsh": ["--permission-mode", "workspace-write"],
     "opencode": [],
+    "antigravity": [],  # no --mode flag: agy starts in its own default Agent Mode (Auto)
 }
 FULL_FLAGS = {
     "claude": ["--dangerously-skip-permissions"],

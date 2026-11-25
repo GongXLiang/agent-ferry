@@ -559,7 +559,15 @@ def resolve_files(raw_files: list[str] | None, base: Path) -> list[str]:
     return resolved
 
 
-def compose_prompt(prompt: str, workspace: Path, mode: str, files: list[str], *, isolated: bool = False, hints: dict[str, Any] | None = None) -> str:
+ANTIGRAVITY_WRITE_NOTE = (
+    "Antigravity runs in its own Auto mode here: file edits and safe commands are approved automatically, and anything "
+    "that needs a human answer is refused. Its terminal sandbox on Windows may be unable to write inside the workspace: "
+    "use the file-edit tool to create or edit files, and if a command that must write files fails with an access-denied "
+    "error, rerun that same command with the sandbox bypass so Auto mode's reviewer can approve it."
+)
+
+
+def compose_prompt(prompt: str, workspace: Path, mode: str, files: list[str], *, isolated: bool = False, hints: dict[str, Any] | None = None, runner: str = "") -> str:
     lines = [prompt.strip(), "", f"[{APP_NAME} runtime context]"]
     lines.append(f"Workspace: {workspace}" + (" (an empty folder created for this task)" if isolated else ""))
     lines.append(f"Permission: {runners.MODE_DESCRIPTIONS[mode]}")
@@ -569,6 +577,8 @@ def compose_prompt(prompt: str, workspace: Path, mode: str, files: list[str], *,
         lines.append("Read only: do not create, edit or delete files; avoid commands with side effects.")
     elif mode == "write":
         lines.append("Keep every change inside the workspace and within the requested scope.")
+        if runner == "antigravity" and runners.IS_WINDOWS:
+            lines.append(ANTIGRAVITY_WRITE_NOTE)
     else:
         lines.append("Full access was granted explicitly; still keep changes within the requested scope.")
     if hints:
@@ -656,7 +666,7 @@ def cmd_run(args: argparse.Namespace, ctx: Context) -> int:
 
     def prepare(workspace: Path, isolated: bool) -> tuple[str, list[str], str | None, dict[str, str]]:
         files = resolve_files(args.file, Path.cwd() if isolated else workspace)
-        prompt = compose_prompt(prompt_text, workspace, args.mode, files, isolated=isolated, hints=hints)
+        prompt = compose_prompt(prompt_text, workspace, args.mode, files, isolated=isolated, hints=hints, runner=runner)
         argv, stdin_text, env_updates = runners.build_invocation(
             runner, launcher, workspace, prompt, args.session, args.mode, options, capabilities
         )
