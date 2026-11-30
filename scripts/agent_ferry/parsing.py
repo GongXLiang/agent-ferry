@@ -70,15 +70,38 @@ def error_message(value: Any) -> str | None:
     return str(value)
 
 
+def _unwrap_agy_event(event: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    kind = event.get("event")
+    if isinstance(kind, str):
+        nested = event.get(kind)
+        return kind, nested if isinstance(nested, dict) else event
+    kind = event.get("type")
+    return (kind if isinstance(kind, str) else None), event
+
+
 def _format_denied_action(item: Any) -> str:
     if isinstance(item, str):
         return item.strip()
     if isinstance(item, dict):
         tool = item.get("tool") or item.get("tool_name") or item.get("action") or item.get("name") or ""
-        target = item.get("target") or item.get("command") or item.get("path") or item.get("url") or item.get("input") or ""
+        target = (
+            item.get("target")
+            or item.get("command")
+            or item.get("path")
+            or item.get("url")
+            or item.get("input")
+            or item.get("display_name")
+            or ""
+        )
         reason = item.get("reason") or item.get("message") or ""
-        parts = [str(p).strip() for p in (tool, target) if p]
-        head = ": ".join(parts) if parts else json.dumps(item, ensure_ascii=False)
+        tool_str = str(tool).strip()
+        target_str = str(target).strip()
+        if tool_str and target_str and tool_str != target_str:
+            head = f"{tool_str}: {target_str}"
+        elif tool_str or target_str:
+            head = tool_str or target_str
+        else:
+            head = json.dumps(item, ensure_ascii=False)
         return f"{head} ({reason})" if reason else head
     return str(item)
 
@@ -87,14 +110,17 @@ def _collect_denied_actions(events: list[dict[str, Any]]) -> list[str]:
     denied: list[str] = []
     seen: set[str] = set()
     for event in events:
-        items = event.get("denied_actions")
-        if not isinstance(items, list):
-            continue
-        for item in items:
-            text = _format_denied_action(item)
-            if text and text not in seen:
-                seen.add(text)
-                denied.append(text)
+        _, payload = _unwrap_agy_event(event)
+        containers = (event, payload) if payload is not event else (event,)
+        for container in containers:
+            items = container.get("denied_actions")
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                text = _format_denied_action(item)
+                if text and text not in seen:
+                    seen.add(text)
+                    denied.append(text)
     return denied
 
 
@@ -127,13 +153,20 @@ def parse_runner_output(runner: str, raw_out: str, raw_err: str, exit_code: int,
             error = "CLI did not return a JSON result"
         else:
             result_obj: dict[str, Any] | None = None
+            result_is_explicit = False
             for event in events:
-                session_id = event.get("conversation_id") or nested_session_id(event) or session_id
-                if event.get("type") == "result":
-                    result_obj = event
-                elif "status" in event or "response" in event:
-                    if result_obj is None or result_obj.get("type") != "result":
-                        result_obj = event
+                kind, payload = _unwrap_agy_event(event)
+                session_id = (
+                    event.get("conversation_id")
+                    or payload.get("conversation_id")
+                    or nested_session_id(payload)
+                    or session_id
+                )
+                if kind == "result":
+                    result_obj = payload
+                    result_is_explicit = True
+                elif not result_is_explicit and ("status" in payload or "response" in payload):
+                    result_obj = payload
             denied_actions = _collect_denied_actions(events)
             if not result_obj:
                 protocol_ok = False
@@ -278,7 +311,12 @@ def parse_runner_output(runner: str, raw_out: str, raw_err: str, exit_code: int,
                 error = f"Runner exited with code {exit_code}"
             else:
                 error = "Runner failed"
-        stderr_detail = raw_err.strip()[-2000:]
+        stderr_lines = raw_err.strip().splitlines()
+        if runner == "antigravity":
+            filtered = [line for line in stderr_lines if not line.startswith("warning: --mode auto is not available")]
+            stderr_detail = "\n".join(filtered).strip()[-2000:]
+        else:
+            stderr_detail = "\n".join(stderr_lines).strip()[-2000:]
         if stderr_detail and error not in stderr_detail:
             error = f"{error}\n{stderr_detail}"
     return {"status": status, "session_id": session_id, "response": response, "error": error, "denied_actions": denied_actions}

@@ -27,7 +27,7 @@ WRITE_FLAGS = {
     "codex": ["--sandbox", "workspace-write", "-c", "approval_policy=never"],
     "dsh": ["--permission-mode", "workspace-write"],
     "opencode": [],
-    "antigravity": ["--mode", "auto", "--sandbox"],
+    "antigravity": ["--sandbox"],
 }
 FULL_FLAGS = {
     "claude": ["--dangerously-skip-permissions"],
@@ -309,9 +309,11 @@ class PermissionTests(CliTestCase):
                             "--model", "gemini-test", "--effort", "xhigh")
         self.assertEqual(agy.returncode, 0, msg=agy.stderr)
         agy_argv = self.record_of()["argv"]
-        for flags in (["--model", "gemini-test"], ["--effort", "xhigh"], ["--mode", "auto", "--sandbox"],
-                      ["--output-format", "stream-json"], ["--disable-slash-commands"]):
+        for flags in (["--model", "gemini-test"], ["--effort", "xhigh"], ["--sandbox"],
+                      ["--output-format", "stream-json"]):
             self.assertTrue(self.contains_run(agy_argv, flags), msg=agy_argv)
+        self.assertNotIn("--mode", agy_argv)
+        self.assertNotIn("--disable-slash-commands", agy_argv)
         self.assertIn("--settings", agy_argv)
         agy_settings = json.loads(agy_argv[agy_argv.index("--settings") + 1])
         self.assertIn(str(self.workspace), agy_settings["trustedWorkspaces"])

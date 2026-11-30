@@ -420,10 +420,10 @@ def build_invocation(
         argv = [*base]
         if session_id:
             argv += ["--conversation", session_id]
-        argv += ["-p", prompt, "--output-format", "stream-json", "--disable-slash-commands"]
+        argv += ["-p", prompt, "--output-format", "stream-json"]
         argv += {
             "read": ["--mode", "plan"],
-            "write": ["--mode", "auto", "--sandbox"],
+            "write": ["--sandbox"],
             "full": ["--dangerously-skip-permissions"],
         }[mode]
         if options.model:

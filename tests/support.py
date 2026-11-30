@@ -130,14 +130,19 @@ if runner in ("claude", "workbuddy"):
             {{"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {{"command": "rm -rf build"}}}}]}})
     emit(result)
 elif runner == "antigravity":
+    emit({{"event": "init", "conversation_id": session, "init": {{"model": "gemini-4-hydrogen-low", "cwd": os.getcwd(), "permission_mode": "request-review"}}}})
+    emit({{"event": "step_update", "step_update": {{"conversation_id": session, "step_index": 0, "state": "DONE", "step_type": "user_input"}}}})
     if os.environ.get("FAKE_AGY_DENIALS") == "1":
-        emit({{"type": "init", "conversation_id": session}})
-        emit({{"type": "step_update", "step": 1}})
-        emit({{"type": "result", "conversation_id": session, "status": "SUCCESS", "response": response,
-              "denied_actions": [{{"tool": "command", "target": "curl https://example.com"}}]}})
+        emit({{"event": "step_update", "step_update": {{"conversation_id": session, "step_index": 1, "state": "ERROR", "step_type": "tool", "tool_name": "write_file",
+              "tool_info": {{"name": "write_file", "parameters": {{"Path": os.path.join(os.getcwd(), "denied.txt")}},
+                            "error": {{"type": "TOOL_ERROR", "message": "permission check failed for write_file"}}}}}}}})
+        emit({{"event": "result", "result": {{"conversation_id": session, "status": "SUCCESS", "response": response, "num_turns": 1,
+              "usage": {{"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}},
+              "denied_actions": [{{"action": "write_file", "display_name": "Edit"}}]}}}})
     else:
-        emit({{"type": "init", "conversation_id": session}})
-        emit({{"type": "result", "conversation_id": session, "status": "SUCCESS", "response": response}})
+        emit({{"event": "step_update", "step_update": {{"conversation_id": session, "step_index": 1, "state": "DONE", "step_type": "agent_response"}}}})
+        emit({{"event": "result", "result": {{"conversation_id": session, "status": "SUCCESS", "response": response, "num_turns": 1,
+              "usage": {{"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}}}}}})
 elif runner == "grok":
     emit({{"text": response, "stopReason": "end_turn", "sessionId": session, "requestId": "fake-request"}})
 elif runner == "kimi":

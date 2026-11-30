@@ -208,6 +208,15 @@ def audit_final_json(runner: str, raw_stdout: str) -> dict[str, Any]:
     }
 
 
+def _unwrap_agy_event(event: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    kind = event.get("event")
+    if isinstance(kind, str):
+        nested = event.get(kind)
+        return kind, nested if isinstance(nested, dict) else event
+    kind = event.get("type")
+    return (kind if isinstance(kind, str) else None), event
+
+
 def audit_antigravity(raw_stdout: str, workspace: Path | None) -> dict[str, Any]:
     events = json_events(raw_stdout)
     if not events:
@@ -220,38 +229,105 @@ def audit_antigravity(raw_stdout: str, workspace: Path | None) -> dict[str, Any]
     denials: list[dict[str, Any]] = []
     seen_denials: set[str] = set()
     errors: list[str] = []
-    usage: dict[str, int] | None = None
-    step_updates = 0
+    step_indices: set[int] = set()
+    anon_steps = 0
+    tool_steps: dict[str, dict[str, Any]] = {}
+    tool_order: list[str] = []
+    step_usage: dict[str, int] | None = None
+    result_usage: dict[str, int] | None = None
+    turns: int | None = None
 
     for event in events:
-        if event.get("type") == "step_update":
-            step_updates += 1
-        if event.get("type") == "error":
-            errors.append(truncate(error_message(event.get("error") or event.get("message") or event) or "stream error", TEXT_LIMIT))
-        elif event.get("status") not in (None, "SUCCESS"):
-            errors.append(truncate(error_message(event.get("error") or event.get("status")) or "run failed", TEXT_LIMIT))
-        usage = _add_usage(usage, event.get("usage"))
-        raw_denials = event.get("denied_actions")
-        if not isinstance(raw_denials, list):
-            continue
-        for item in raw_denials:
-            if isinstance(item, dict):
-                tool = item.get("tool") or item.get("tool_name") or item.get("action") or item.get("name")
-                raw_input = item.get("target") or item.get("command") or item.get("path") or item.get("url") or item.get("input") or item
-                text = raw_input if isinstance(raw_input, str) else json.dumps(raw_input, ensure_ascii=False)
-                key = f"{tool}:{text}"
-                if key in seen_denials:
-                    continue
-                seen_denials.add(key)
-                if len(denials) < 100:
-                    denials.append({"tool": tool, "input": truncate(text, TEXT_LIMIT)})
+        kind, payload = _unwrap_agy_event(event)
+        if kind == "step_update":
+            idx = payload.get("step_index")
+            if isinstance(idx, int):
+                step_indices.add(idx)
             else:
-                text = str(item)
-                if text in seen_denials:
-                    continue
-                seen_denials.add(text)
-                if len(denials) < 100:
-                    denials.append({"tool": None, "input": truncate(text, TEXT_LIMIT)})
+                anon_steps += 1
+            if payload.get("state") == "DONE":
+                step_usage = _add_usage(step_usage, payload.get("usage"))
+            if payload.get("step_type") == "tool":
+                key = str(idx) if isinstance(idx, int) else f"anon-{len(tool_order)}"
+                if key not in tool_steps:
+                    tool_order.append(key)
+                tool_steps[key] = payload
+        elif kind == "error":
+            errors.append(truncate(error_message(payload.get("error") or payload.get("message") or payload) or "stream error", TEXT_LIMIT))
+        elif kind == "result" or "status" in payload:
+            if payload.get("status") not in (None, "SUCCESS"):
+                errors.append(truncate(error_message(payload.get("error") or payload.get("status")) or "run failed", TEXT_LIMIT))
+            if isinstance(payload.get("usage"), dict):
+                result_usage = _add_usage(None, payload.get("usage"))
+            if isinstance(payload.get("num_turns"), int):
+                turns = payload.get("num_turns")
+
+        containers = (event, payload) if payload is not event else (event,)
+        for container in containers:
+            raw_denials = container.get("denied_actions")
+            if not isinstance(raw_denials, list):
+                continue
+            for item in raw_denials:
+                if isinstance(item, dict):
+                    tool = item.get("tool") or item.get("tool_name") or item.get("action") or item.get("name")
+                    raw_input = (
+                        item.get("target")
+                        or item.get("command")
+                        or item.get("path")
+                        or item.get("url")
+                        or item.get("input")
+                        or item.get("display_name")
+                        or item
+                    )
+                    text = raw_input if isinstance(raw_input, str) else json.dumps(raw_input, ensure_ascii=False)
+                    dkey = f"{tool}:{text}"
+                    if dkey in seen_denials:
+                        continue
+                    seen_denials.add(dkey)
+                    if len(denials) < 100:
+                        denials.append({"tool": tool, "input": truncate(text, TEXT_LIMIT)})
+                else:
+                    text = str(item)
+                    if text in seen_denials:
+                        continue
+                    seen_denials.add(text)
+                    if len(denials) < 100:
+                        denials.append({"tool": None, "input": truncate(text, TEXT_LIMIT)})
+
+    commands: list[dict[str, Any]] = []
+    changes: list[dict[str, Any]] = []
+    write_tools = {"write_file", "write_to_file", "replace_file_content", "multi_replace_file_content", "notebook_edit"}
+    for key in tool_order:
+        step = tool_steps[key]
+        state = step.get("state")
+        tool_name = step.get("tool_name") or ""
+        info = step.get("tool_info") if isinstance(step.get("tool_info"), dict) else {}
+        params = info.get("parameters") if isinstance(info.get("parameters"), dict) else {}
+        if state == "ERROR":
+            err_msg = error_message(info.get("error"))
+            if err_msg:
+                errors.append(truncate(err_msg, TEXT_LIMIT))
+        if tool_name == "run_command":
+            cmd_line = params.get("CommandLine") or params.get("command") or ""
+            status = "failed" if state == "ERROR" else ("completed" if state == "DONE" else "incomplete")
+            commands.append({
+                "command": truncate(str(cmd_line), TEXT_LIMIT),
+                "exit_code": None,
+                "status": status,
+            })
+        elif tool_name in write_tools:
+            path = params.get("Path") or params.get("TargetFile") or params.get("path") or params.get("NotebookPath")
+            status = "failed" if state == "ERROR" else ("completed" if state == "DONE" else "incomplete")
+            changes.append({
+                "path": path,
+                "kind": tool_name,
+                "status": status,
+                "outside_workspace": _outside(path, workspace),
+            })
+
+    outside = _unique([str(change["path"]) for change in changes if change["outside_workspace"]])
+    usage = result_usage if result_usage is not None else step_usage
+    step_count = len(step_indices) + anon_steps
 
     return {
         "supported": "partial",
@@ -259,14 +335,22 @@ def audit_antigravity(raw_stdout: str, workspace: Path | None) -> dict[str, Any]
         "source": "agy --output-format stream-json",
         "summary": {
             "events": len(events),
-            "step_updates": step_updates,
+            "step_updates": step_count,
+            "tool_calls": len(tool_order),
+            "commands": len(commands),
+            "file_changes": len(changes),
+            "outside_workspace_changes": len(outside),
             "permission_denials": len(denials),
             "errors": len(errors),
+            "turns": turns,
         },
+        "commands": commands[:MAX_COMMANDS],
+        "file_changes": changes[:MAX_CHANGES],
+        "outside_workspace": outside,
         "permission_denials": denials,
         "errors": errors[:100],
         "usage": usage,
-        "note": "Check denied_actions and the agy conversation log for full tool-call details.",
+        "note": "Summary built from agy stream-json step_update/result events; check the agy conversation log for full tool output.",
     }
 
 

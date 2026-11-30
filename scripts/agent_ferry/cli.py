@@ -571,10 +571,11 @@ def resolve_extra_dirs(raw_dirs: list[str] | None, base: Path) -> list[str]:
 
 
 ANTIGRAVITY_WRITE_NOTE = (
-    "Antigravity runs in headless Auto + Sandbox mode (--mode auto --sandbox) with per-session URL allowlist: "
-    "use the file-edit tools to create or edit workspace files, and use built-in URL/web tools instead of shell "
-    "network commands inside the sandbox. Any action requiring human approval in -p mode is refused and recorded "
-    "in denied_actions—do not loop retrying sandbox bypass; report blocked actions clearly."
+    "Antigravity runs with --sandbox and per-session URL allowlist here: use the file-edit tools to create or edit "
+    "workspace files, and use built-in URL/web tools for web access. On Windows, if a workspace command fails inside "
+    "the terminal sandbox with an access/permission or initialization error (such as PermissionError, access denied, "
+    "or exit code -1073741502), rerun that same command once with BypassSandbox: true so Antigravity's reviewer can "
+    "approve it. If an action is explicitly denied by the permission gate (denied_actions), do not loop—report it clearly."
 )
 
 

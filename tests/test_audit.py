@@ -84,20 +84,31 @@ class AuditUnitTests(CliTestCase):
             self.assertIs(report["supported"], False)
             self.assertIn("not supported", audit.audit_line(report))
 
+        outside = str(self.workspace.parent / "outside.py")
         agy_stream = "\n".join([
-            json.dumps({"type": "init", "conversation_id": "agy-c1"}),
-            json.dumps({"type": "step_update", "step": 1}),
-            json.dumps({"type": "result", "conversation_id": "agy-c1", "status": "SUCCESS", "response": "ok",
-                        "denied_actions": [{"tool": "command", "target": "curl https://example.com"}],
-                        "usage": {"input_tokens": 10, "output_tokens": 5}}),
+            json.dumps({"event": "init", "conversation_id": "agy-c1", "init": {"model": "gemini-4-hydrogen-low", "permission_mode": "request-review"}}),
+            json.dumps({"event": "step_update", "step_update": {"conversation_id": "agy-c1", "step_index": 0, "state": "DONE", "step_type": "user_input"}}),
+            json.dumps({"event": "step_update", "step_update": {"conversation_id": "agy-c1", "step_index": 1, "state": "ACTIVE", "step_type": "tool", "tool_name": "write_file", "tool_info": {"name": "write_file", "parameters": {"Path": outside}}}}),
+            json.dumps({"event": "step_update", "step_update": {"conversation_id": "agy-c1", "step_index": 1, "state": "DONE", "step_type": "tool", "tool_name": "write_file", "tool_info": {"name": "write_file", "parameters": {"Path": outside}}}}),
+            json.dumps({"event": "step_update", "step_update": {"conversation_id": "agy-c1", "step_index": 2, "state": "DONE", "step_type": "tool", "tool_name": "run_command", "tool_info": {"name": "run_command", "parameters": {"CommandLine": "python make_out.py"}}}}),
+            json.dumps({"event": "result", "result": {
+                "conversation_id": "agy-c1", "status": "SUCCESS", "response": "ok", "num_turns": 1,
+                "denied_actions": [{"action": "write_file", "display_name": "Edit"}],
+                "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+            }}),
         ])
-        agy_partial = audit.audit_output("antigravity", agy_stream, None)
+        agy_partial = audit.audit_output("antigravity", agy_stream, self.workspace)
         self.assertEqual(agy_partial["supported"], "partial")
+        self.assertEqual(agy_partial["summary"]["step_updates"], 3)
+        self.assertEqual(agy_partial["summary"]["tool_calls"], 2)
+        self.assertEqual(agy_partial["summary"]["commands"], 1)
+        self.assertEqual(agy_partial["summary"]["file_changes"], 1)
+        self.assertEqual(agy_partial["outside_workspace"], [outside])
         self.assertEqual(agy_partial["summary"]["permission_denials"], 1)
-        self.assertEqual(agy_partial["permission_denials"][0]["tool"], "command")
-        self.assertEqual(agy_partial["usage"], {"input_tokens": 10, "output_tokens": 5})
+        self.assertEqual(agy_partial["permission_denials"][0], {"tool": "write_file", "input": "Edit"})
+        self.assertEqual(agy_partial["usage"], {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15})
         self.assertIn("partial", audit.audit_line(agy_partial))
-        self.assertNotIn("None turns", audit.audit_line(agy_partial))
+        self.assertIn("1 turns", audit.audit_line(agy_partial))
 
 
 class AuditCliTests(CliTestCase):
@@ -152,6 +163,8 @@ class AuditCliTests(CliTestCase):
         result = self.result_of(proc)
         self.assertEqual(result["audit"]["supported"], "partial")
         self.assertEqual(result["audit"]["summary"]["permission_denials"], 1)
-        self.assertEqual(len(result["denied_actions"]), 1)
+        self.assertEqual(result["audit"]["summary"]["step_updates"], 2)
+        self.assertEqual(result["denied_actions"], ["write_file: Edit"])
         reply_text = Path(result["reply_path"]).read_text(encoding="utf-8")
         self.assertIn("## Permission Denials", reply_text)
+        self.assertIn("write_file: Edit", reply_text)
