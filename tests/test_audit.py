@@ -79,10 +79,25 @@ class AuditUnitTests(CliTestCase):
         self.assertEqual(partial["supported"], "partial")
         self.assertEqual(partial["permission_denials"][0]["tool"], "Bash")
         self.assertIn("partial", audit.audit_line(partial))
-        for runner in ("opencode", "kimi", "dsh", "grok", "pi", "antigravity"):
+        for runner in ("opencode", "kimi", "dsh", "grok", "pi"):
             report = audit.audit_output(runner, "{}", None)
             self.assertIs(report["supported"], False)
             self.assertIn("not supported", audit.audit_line(report))
+
+        agy_stream = "\n".join([
+            json.dumps({"type": "init", "conversation_id": "agy-c1"}),
+            json.dumps({"type": "step_update", "step": 1}),
+            json.dumps({"type": "result", "conversation_id": "agy-c1", "status": "SUCCESS", "response": "ok",
+                        "denied_actions": [{"tool": "command", "target": "curl https://example.com"}],
+                        "usage": {"input_tokens": 10, "output_tokens": 5}}),
+        ])
+        agy_partial = audit.audit_output("antigravity", agy_stream, None)
+        self.assertEqual(agy_partial["supported"], "partial")
+        self.assertEqual(agy_partial["summary"]["permission_denials"], 1)
+        self.assertEqual(agy_partial["permission_denials"][0]["tool"], "command")
+        self.assertEqual(agy_partial["usage"], {"input_tokens": 10, "output_tokens": 5})
+        self.assertIn("partial", audit.audit_line(agy_partial))
+        self.assertNotIn("None turns", audit.audit_line(agy_partial))
 
 
 class AuditCliTests(CliTestCase):
@@ -128,3 +143,15 @@ class AuditCliTests(CliTestCase):
         result = self.result_of(self.run_task("claude", extra_env={"FAKE_CLAUDE_DENIALS": "1"}))
         self.assertEqual(result["audit"]["supported"], "partial")
         self.assertEqual(result["audit"]["summary"]["permission_denials"], 1)
+
+    def test_antigravity_run_reports_denied_actions(self) -> None:
+        self.onboard_all()
+        proc = self.run_task("antigravity", extra_env={"FAKE_AGY_DENIALS": "1"})
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertIn("denied_actions=1", proc.stdout)
+        result = self.result_of(proc)
+        self.assertEqual(result["audit"]["supported"], "partial")
+        self.assertEqual(result["audit"]["summary"]["permission_denials"], 1)
+        self.assertEqual(len(result["denied_actions"]), 1)
+        reply_text = Path(result["reply_path"]).read_text(encoding="utf-8")
+        self.assertIn("## Permission Denials", reply_text)

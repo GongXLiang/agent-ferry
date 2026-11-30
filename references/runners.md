@@ -5,7 +5,7 @@
 ## 共同约束
 
 - 正式名称：`claude`、`workbuddy`、`antigravity`、`codex`、`opencode`、`dsh`、`grok`、`kimi`、`pi`。别名：`cc/claude-code`、`wb/codebuddy/cbc`、`agy/anti`、`deepseek/deepseek-harness`、`grok-build`、`kimi-code`、`pi-agent/pi-coding-agent`。不区分大小写。
-- 可执行文件查找顺序：环境变量 `AGENT_FERRY_<RUNNER>_BIN` → `config --set-bin` → PATH → 已知目录（`~/.local/bin`、`~/.kimi-code/bin`；Windows 另有 `%APPDATA%\npm`；macOS/Linux 另有 `/opt/homebrew/bin`、`/usr/local/bin`）。
+- 可执行文件查找顺序：环境变量 `AGENT_FERRY_<RUNNER>_BIN` → `config --set-bin` → PATH → 已知目录（`~/.local/bin`、`~/.kimi-code/bin`；Windows 另有 `%APPDATA%\npm`、`%LOCALAPPDATA%\agy\bin`；macOS/Linux 另有 `/opt/homebrew/bin`、`/usr/local/bin`）。
 - 所有调用都用参数数组，提示词不经过 shell。默认不指定模型、provider 或思考强度。
 - 权限参数只影响本次进程，不修改目标 CLI 的永久配置。任何级别都不是安全隔离的保证：静态 deny、hooks、管理锁、登录、额度和网络仍可能导致失败。
 
@@ -18,7 +18,7 @@
 | opencode | `--agent plan`；`OPENCODE_PERMISSION` 拒绝 edit、bash、external_directory | 允许 edit；拒绝 bash、external_directory | 全部允许 |
 | dsh | `--permission-mode read-only` | `--permission-mode workspace-write` | `--permission-mode danger-full-access` |
 | workbuddy | `--permission-mode plan -y` | 不提供 | `--permission-mode bypassPermissions -y`，并设 `CODEBUDDY_IS_SANDBOX=1` |
-| antigravity | `--mode plan` | 不传 `--mode`：沿用 agy 自带的默认档（Auto），你在 settings.json 里的 permissions 规则照常生效 | `--dangerously-skip-permissions` |
+| antigravity | `--mode plan` | `--mode auto --sandbox`（另按次注入 `--settings` 信任工作区与放行 URL，且透传 `--add-dir`） | `--dangerously-skip-permissions` |
 | grok | `--permission-mode plan` | 不提供 | `--always-approve` |
 | pi | `--no-extensions --no-mcp --tools read,grep,find,ls` | 不提供 | 不加限制 |
 | kimi | 不提供 | 不提供 | 默认参数（`-p` 自带 auto 权限） |
@@ -26,7 +26,7 @@
 - 「不提供」表示无法确认该 CLI 能把写入限制在工作区内，或无法保证只读，所以直接报错，不换成更高权限。
 - OpenCode 的 `question` 始终拒绝，避免无人值守时等待输入。DSH 支持时加 `--approval-policy never`；旧版没有 `--permission-mode` 时改设 `DSH_PERMISSION_MODE`。WorkBuddy 所有级别都设 `CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS=1`。
 - 角色：`review`、`critique`、`diagnose` 固定 read，kimi 不能配给它们；`implement` 默认 write，用户明确同意时可 `--mode full`。
-- Antigravity 的 write 就是 agy 自己的 Auto：改文件和安全命令自动批准，需要人答复的操作在 `-p` 里一律被拒（结果里是 `denied_actions`，回复为空时本技能判 failed）。它不把写入限定在工作区（工作区外新建文件也会被放行），靠提示词要求它留在工作区内。Windows 上它的终端沙箱可能写不了工作区，提示词会让它用文件编辑工具改文件，命令写文件被拒时改用沙箱绕过，由 Auto 的审阅代理批准。
+- Antigravity 的 `write` 显式启用 `--mode auto --sandbox`，`read` 启用 `--mode plan`，三档均附加 `--disable-slash-commands`。为避免无头模式因工作区未信任或域名未放行被拒，非 `full` 模式下会通过 `--settings` 按次注入本次工作区及额外目录到 `trustedWorkspaces`，并默认临时放行 `read_url(*)` 与 `execute_url(*)`（传入 `--web-search disabled` 时关闭该临时联网放行）；这不会修改用户全局 `~/.gemini/antigravity-cli/settings.json`。传了 `--add-dir` 或工作区外 `--file` 时会自动透传 `--add-dir`。需要人答复的命令仍会被拒绝并写入 `denied_actions`（同时透传到 `result.json` 与 `reply.md`）。支持 `--model`、`--effort`（可用模型可通过 `agy models` 或 `DELEGATE doctor` 查看）。
 
 ## Codex 专项
 
@@ -43,7 +43,7 @@
 | --- | --- | --- | --- |
 | claude | `claude -p --output-format json`，提示词走 stdin | `--resume <session_id>` | 最终 JSON 的 `session_id`、`result`、`is_error`、`permission_denials` |
 | workbuddy | `codebuddy -p <prompt> --output-format json` | `--resume` | 与 Claude 兼容的最终 JSON |
-| antigravity | `agy -p <prompt> --output-format json` | `--conversation` | `conversation_id`、`response`、`status`（只有 `SUCCESS` 算成功） |
+| antigravity | `agy -p <prompt> --output-format stream-json --disable-slash-commands`（支持 `--model`、`--effort`、`--add-dir`、`--settings`） | `--conversation` | `conversation_id`、`response`、`status`（只有 `SUCCESS` 算成功）与 `denied_actions` |
 | opencode | `opencode run --format json --dir <ws> <prompt>` | `--session` | 事件里的 session id、`text` 事件的 `part.text`、`error` |
 | dsh | `dsh --profile headless [--permission-mode …] --json -`，提示词走 stdin | `--session-id`（须在原 cwd） | `session`、`final.text`、`final.reason` 或 `status turn_end` |
 | grok | `grok --cwd <ws> -p <prompt> --output-format json` | `--resume` | `sessionId`、`text`、`stopReason` |

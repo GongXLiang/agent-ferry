@@ -559,11 +559,22 @@ def resolve_files(raw_files: list[str] | None, base: Path) -> list[str]:
     return resolved
 
 
+def resolve_extra_dirs(raw_dirs: list[str] | None, base: Path) -> list[str]:
+    resolved: list[str] = []
+    for raw in raw_dirs or []:
+        path = Path(raw).expanduser()
+        full = path.resolve() if path.is_absolute() else (base / path).resolve()
+        if not full.is_dir():
+            raise DelegateError(f"Additional directory does not exist: {full}")
+        resolved.append(str(full))
+    return resolved
+
+
 ANTIGRAVITY_WRITE_NOTE = (
-    "Antigravity runs in its own Auto mode here: file edits and safe commands are approved automatically, and anything "
-    "that needs a human answer is refused. Its terminal sandbox on Windows may be unable to write inside the workspace: "
-    "use the file-edit tool to create or edit files, and if a command that must write files fails with an access-denied "
-    "error, rerun that same command with the sandbox bypass so Auto mode's reviewer can approve it."
+    "Antigravity runs in headless Auto + Sandbox mode (--mode auto --sandbox) with per-session URL allowlist: "
+    "use the file-edit tools to create or edit workspace files, and use built-in URL/web tools instead of shell "
+    "network commands inside the sandbox. Any action requiring human approval in -p mode is refused and recorded "
+    "in denied_actions—do not loop retrying sandbox bypass; report blocked actions clearly."
 )
 
 
@@ -656,25 +667,36 @@ def cmd_run(args: argparse.Namespace, ctx: Context) -> int:
         raise DelegateError("--timeout must be greater than zero")
     runners.check_mode(runner, args.mode)
     prompt_text = read_prompt(args)
+    if args.add_dir and runner != "antigravity":
+        raise DelegateError(f"--add-dir is only wired for antigravity; {runner} does not accept extra directory flags here")
     binary = runners.detect_binary(runner, config)
     if not binary["installed"]:
         raise DelegateError(binary["error"] or f"Runner not installed: {runner}")
     launcher = runners.make_launcher(binary["path"])
-    options = runners.RunOptions(model=args.model, effort=args.effort, web_search=args.web_search)
     hints = pyfind.environment_hints() if (config.get("env_hints", True) and not args.no_env_hints) else None
     capabilities = runners.probe_dsh_capabilities(launcher) if runner == "dsh" else None
 
-    def prepare(workspace: Path, isolated: bool) -> tuple[str, list[str], str | None, dict[str, str]]:
-        files = resolve_files(args.file, Path.cwd() if isolated else workspace)
+    def prepare(workspace: Path, isolated: bool) -> tuple[str, list[str], str | None, dict[str, str], runners.RunOptions]:
+        base = Path.cwd() if isolated else workspace
+        files = resolve_files(args.file, base)
+        extra_dirs: list[str] = resolve_extra_dirs(args.add_dir, base) if runner == "antigravity" else []
+        if runner == "antigravity":
+            extra_dirs.extend(str(Path(file_path).parent) for file_path in files)
+        options = runners.RunOptions(
+            model=args.model,
+            effort=args.effort,
+            web_search=args.web_search,
+            extra_dirs=tuple(extra_dirs),
+        )
         prompt = compose_prompt(prompt_text, workspace, args.mode, files, isolated=isolated, hints=hints, runner=runner)
         argv, stdin_text, env_updates = runners.build_invocation(
             runner, launcher, workspace, prompt, args.session, args.mode, options, capabilities
         )
         runners.check_launch_safety(launcher, argv, prompt, stdin_text)
-        return prompt, argv, stdin_text, env_updates
+        return prompt, argv, stdin_text, env_updates, options
 
     workspace, isolated = resolve_workspace(args, runner, locations, create=False)
-    prompt, argv, stdin_text, env_updates = prepare(workspace, isolated)
+    prompt, argv, stdin_text, env_updates, options = prepare(workspace, isolated)
     danger = args.mode == "full"
     role = getattr(args, "resolved_role", None)
     if args.dry_run:
@@ -700,7 +722,7 @@ def cmd_run(args: argparse.Namespace, ctx: Context) -> int:
     if isolated and not workspace.exists():
         # Validation used the planned path; create the folder only now that the run will start.
         workspace, _ = resolve_workspace(args, runner, locations, create=True)
-        prompt, argv, stdin_text, env_updates = prepare(workspace, isolated)
+        prompt, argv, stdin_text, env_updates, options = prepare(workspace, isolated)
     return execute_run(args, ctx, locations, runner, role, launcher, workspace, isolated, prompt, argv, stdin_text, env_updates, options, bool(hints))
 
 
@@ -799,7 +821,10 @@ def execute_run(
                 raw_paths.append(str(target))
     storage.remove_inflight(inflight, locations.cache.path)
 
+    denied_actions = parsed.get("denied_actions") or []
     reply = f"## Reply from {runner} (self-reported, not yet verified by the caller)\n\n{parsed['response']}\n"
+    if denied_actions:
+        reply += "\n## Permission Denials\n\n" + "\n".join(f"- {item}" for item in denied_actions) + "\n"
     if parsed["error"]:
         reply += f"\n## Error\n\n```text\n{parsed['error']}\n```\n"
     atomic_write_text(reply_path, reply)
@@ -809,6 +834,7 @@ def execute_run(
         "status": parsed["status"],
         "session_id": parsed["session_id"],
         "response": parsed["response"],
+        "denied_actions": denied_actions,
         "error": parsed["error"],
         "exit_code": exit_code,
         "timed_out": timed_out,
@@ -841,6 +867,8 @@ def execute_run(
     print(f"cli_session_file={cli_session.get('path') or 'unknown: ' + str(cli_session.get('note'))}")
     print(f"raw_events={raw_reason}")
     print(f"audit={audit_mod.audit_line(report)}")
+    if denied_actions:
+        print(f"denied_actions={len(denied_actions)}")
     if result["resume_command"]:
         print(f"resume_command={result['resume_command']}")
     if parsed["error"]:
@@ -1065,6 +1093,11 @@ def cmd_doctor(args: argparse.Namespace, ctx: Context) -> int:
             launcher = runners.make_launcher(info["path"])
             entry["launcher"] = launcher.as_dict()
             entry.update(runners.probe_version(launcher))
+            if name == "antigravity":
+                agy_models = runners.probe_agy_models(launcher)
+                entry["models"] = agy_models["models"]
+                if agy_models["probe_error"]:
+                    entry["models_probe_error"] = agy_models["probe_error"]
         runner_report[name] = entry
     payload = {
         "status": "OK",
@@ -1117,6 +1150,8 @@ def cmd_doctor(args: argparse.Namespace, ctx: Context) -> int:
     for name, entry in runner_report.items():
         if entry["installed"]:
             print(f"runner.{name}={entry['path']} [{entry['launcher']['kind']}] {entry.get('version') or entry.get('probe_error') or ''} modes={','.join(entry['modes'])}")
+            if name == "antigravity" and entry.get("models"):
+                print(f"runner.antigravity.models={', '.join(entry['models'][:10])}" + (" ..." if len(entry["models"]) > 10 else ""))
         else:
             print(f"runner.{name}=not found")
     for kind in ("home", *LOCATION_KINDS):
@@ -1176,11 +1211,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--role", help="review, critique, diagnose or implement")
     run.add_argument("--role-slot", type=int, default=1, help="Which saved choice to use for diagnose (1 or 2)")
     run.add_argument("--file", action="append", help="Entry file to point the agent at (repeatable)")
+    run.add_argument("--add-dir", action="append", help="Additional directory to grant access to (antigravity, repeatable)")
     run.add_argument("--session", help="Resume this session of the same runner")
     run.add_argument("--timeout", type=int, default=DEFAULT_RUN_TIMEOUT)
-    run.add_argument("--model", help="Override the model (codex, claude) only when asked")
-    run.add_argument("--effort", help="Override reasoning effort (codex, claude) only when asked")
-    run.add_argument("--web-search", choices=runners.WEB_SEARCH_MODES, help="Codex web search mode for this run")
+    run.add_argument("--model", help="Override the model (codex, claude, antigravity) only when asked")
+    run.add_argument("--effort", help="Override reasoning effort (codex, claude, antigravity) only when asked")
+    run.add_argument("--web-search", choices=runners.WEB_SEARCH_MODES, help="Web search/URL access mode (codex; antigravity supports live/disabled)")
     run.add_argument("--keep-raw", action="store_true", help="Keep the compressed raw event stream")
     run.add_argument("--no-env-hints", action="store_true", help="Do not add interpreter/conda paths to the prompt")
     run.add_argument("--dry-run", action="store_true", help="Show the command without running or writing anything")

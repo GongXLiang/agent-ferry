@@ -54,11 +54,12 @@
 | `--slug NAME` | 隔离工作区的名称，默认 `<runner>-task` |
 | `--mode read\|write\|full` | 默认 `read`；角色会决定或限制它 |
 | `--role ROLE`、`--role-slot N` | 按用途委托；`diagnose` 用 1 或 2 |
-| `--file PATH` | 入口文件，可重复；只写进提示词 |
+| `--file PATH` | 入口文件，可重复；只写进提示词（`antigravity` 同时自动附带其父目录为 `--add-dir`） |
+| `--add-dir DIR` | 仅 `antigravity`，为本次运行额外授权的目录，可重复 |
 | `--session ID` | 续接同一 runner 的会话 |
 | `--timeout SEC` | 默认 3600 |
-| `--model M`、`--effort E` | 仅 codex、claude，用户要求时才用 |
-| `--web-search disabled\|cached\|indexed\|live` | 仅 codex，按次覆盖 `web_search` |
+| `--model M`、`--effort E` | 仅 `codex`、`claude`、`antigravity`，用户要求时才用 |
+| `--web-search disabled\|cached\|indexed\|live` | `codex` 按次覆盖 `web_search`；`antigravity` 支持 `live`（默认，按次 `--settings` 放行 URL）与 `disabled` |
 | `--keep-raw` | 本次也压缩保存原始事件流 |
 | `--no-env-hints` | 本次不附环境提示 |
 | `--dry-run` | 只显示将执行的命令与位置，不启动、不写文件 |
@@ -91,6 +92,7 @@
 | `cli_session_file` | 被委托 CLI 自己的会话文件（Codex rollout、Claude JSONL）或说明 |
 | `raw_events` | `{paths, policy}`：原始事件流是否保存、为什么 |
 | `response`、`self_report` | 被委托方的回复（自报） |
+| `denied_actions` | 被委托 CLI 在无头模式下拒绝的动作列表（如 `antigravity`） |
 | `caller_verification` | `{status: pending\|verified\|partial\|rejected, checklist, note, checks}` |
 | `audit` | 审计摘要，见 audit.md |
 | `error`、`exit_code`、`timed_out`、`stderr_tail` | 失败信息 |

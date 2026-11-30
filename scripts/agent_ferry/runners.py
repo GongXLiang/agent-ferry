@@ -93,8 +93,9 @@ MODE_DESCRIPTIONS = {
     "full": "FULL ACCESS: sandbox and approval checks are bypassed",
 }
 PROMPT_VIA_STDIN = {"codex", "dsh", "pi", "claude"}
-MODEL_FLAGS = {"codex", "claude"}
-EFFORT_FLAGS = {"codex", "claude"}
+MODEL_FLAGS = {"codex", "claude", "antigravity"}
+EFFORT_FLAGS = {"codex", "claude", "antigravity"}
+WEB_SEARCH_RUNNERS = {"codex", "antigravity"}
 WEB_SEARCH_MODES = ("disabled", "cached", "indexed", "live")
 ARGV_LIMIT_WINDOWS = 30000  # CreateProcess allows 32767 characters in total
 ARGV_LIMIT_POSIX = 100000  # Linux limits a single argument to 128 KiB
@@ -156,6 +157,9 @@ def fallback_dirs() -> list[Path]:
         appdata = os.environ.get("APPDATA")
         if appdata:
             dirs.append(Path(appdata) / "npm")
+        localappdata = os.environ.get("LOCALAPPDATA")
+        if localappdata:
+            dirs.append(Path(localappdata) / "agy" / "bin")
     else:
         dirs += [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
     return dirs
@@ -276,6 +280,34 @@ def probe_dsh_capabilities(launcher: Launcher) -> dict[str, Any]:
     }
 
 
+def probe_agy_models(launcher: Launcher) -> dict[str, Any]:
+    """List available models from `agy models` without raising."""
+    try:
+        proc = subprocess.run(
+            [*launcher.prefix, "models"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"models": [], "probe_error": str(exc)}
+    text = proc.stdout or ""
+    models: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("Available ", "Usage:", "-", "=")):
+            continue
+        models.append(line[:200])
+        if len(models) >= 50:
+            break
+    err = None if proc.returncode == 0 else (proc.stderr or "").strip()[:300] or f"models exited {proc.returncode}"
+    return {"models": models, "probe_error": err}
+
+
 # ---------------------------------------------------------------------------
 # Command lines
 
@@ -285,6 +317,24 @@ class RunOptions:
     model: str | None = None
     effort: str | None = None
     web_search: str | None = None
+    extra_dirs: tuple[str, ...] = ()
+
+
+def _unique_extra_dirs(workspace: Path, extra_dirs: tuple[str, ...] | list[str] | None) -> list[str]:
+    if not extra_dirs:
+        return []
+    ws_norm = os.path.normcase(os.path.normpath(str(workspace)))
+    seen = {ws_norm}
+    result: list[str] = []
+    for item in extra_dirs:
+        if not item:
+            continue
+        norm = os.path.normcase(os.path.normpath(item))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        result.append(str(Path(os.path.normpath(item))))
+    return result
 
 
 def build_invocation(
@@ -303,8 +353,13 @@ def build_invocation(
         raise DelegateError(f"--model is only wired for {', '.join(sorted(MODEL_FLAGS))}; {runner} keeps its own configured model")
     if options.effort and runner not in EFFORT_FLAGS:
         raise DelegateError(f"--effort is only wired for {', '.join(sorted(EFFORT_FLAGS))}; {runner} keeps its own setting")
-    if options.web_search and runner != "codex":
-        raise DelegateError("--web-search only applies to codex; other runners keep their own web settings")
+    if options.web_search:
+        if runner not in WEB_SEARCH_RUNNERS:
+            raise DelegateError(
+                f"--web-search only applies to {', '.join(sorted(WEB_SEARCH_RUNNERS))}; {runner} keeps its own web settings"
+            )
+        if runner == "antigravity" and options.web_search not in ("disabled", "live"):
+            raise DelegateError("For antigravity, --web-search only supports 'live' (default) or 'disabled'")
     base = list(launcher.prefix)
     env: dict[str, str] = {}
 
@@ -365,10 +420,26 @@ def build_invocation(
         argv = [*base]
         if session_id:
             argv += ["--conversation", session_id]
-        argv += ["-p", prompt, "--output-format", "json"]
-        # read: Plan mode. write: no --mode flag, so agy starts in its own default Agent Mode (Auto
-        # where available) and the user's saved settings.json rules still apply. full: skip every check.
-        argv += {"read": ["--mode", "plan"], "write": [], "full": ["--dangerously-skip-permissions"]}[mode]
+        argv += ["-p", prompt, "--output-format", "stream-json", "--disable-slash-commands"]
+        argv += {
+            "read": ["--mode", "plan"],
+            "write": ["--mode", "auto", "--sandbox"],
+            "full": ["--dangerously-skip-permissions"],
+        }[mode]
+        if options.model:
+            argv += ["--model", options.model]
+        if options.effort:
+            argv += ["--effort", options.effort]
+        extra_dirs = _unique_extra_dirs(workspace, options.extra_dirs)
+        for directory in extra_dirs:
+            argv += ["--add-dir", directory]
+        if mode != "full":
+            session_settings: dict[str, Any] = {
+                "trustedWorkspaces": [str(workspace), *extra_dirs],
+            }
+            if options.web_search != "disabled":
+                session_settings["permissions"] = {"allow": ["read_url(*)", "execute_url(*)"]}
+            argv += ["--settings", json.dumps(session_settings, separators=(",", ":"))]
         return argv, None, env
 
     if runner == "grok":

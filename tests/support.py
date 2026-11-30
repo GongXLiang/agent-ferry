@@ -47,6 +47,10 @@ args = sys.argv[1:]
 if os.environ.get("FAKE_CALL_LOG"):
     with open(os.environ["FAKE_CALL_LOG"], "a", encoding="utf-8") as handle:
         handle.write(json.dumps({{"runner": runner, "argv": args}}) + "\n")
+if runner == "antigravity" and args == ["models"]:
+    print("gemini-3.8-flash-high")
+    print("gemini-3.8-pro-high")
+    raise SystemExit(0)
 if "--version" in args:
     print("fake-" + runner + "-1.0")
     raise SystemExit(0)
@@ -126,7 +130,14 @@ if runner in ("claude", "workbuddy"):
             {{"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {{"command": "rm -rf build"}}}}]}})
     emit(result)
 elif runner == "antigravity":
-    emit({{"conversation_id": session, "status": "SUCCESS", "response": response}})
+    if os.environ.get("FAKE_AGY_DENIALS") == "1":
+        emit({{"type": "init", "conversation_id": session}})
+        emit({{"type": "step_update", "step": 1}})
+        emit({{"type": "result", "conversation_id": session, "status": "SUCCESS", "response": response,
+              "denied_actions": [{{"tool": "command", "target": "curl https://example.com"}}]}})
+    else:
+        emit({{"type": "init", "conversation_id": session}})
+        emit({{"type": "result", "conversation_id": session, "status": "SUCCESS", "response": response}})
 elif runner == "grok":
     emit({{"text": response, "stopReason": "end_turn", "sessionId": session, "requestId": "fake-request"}})
 elif runner == "kimi":

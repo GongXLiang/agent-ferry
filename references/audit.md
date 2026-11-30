@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | codex | 完整 | `codex exec --json` 事件流 |
 | claude、workbuddy | 部分 | 最终 JSON 的 `permission_denials`、`num_turns`、`total_cost_usd`；没有逐条工具事件 |
+| antigravity | 部分 | `agy --output-format stream-json` 的 `denied_actions`、`errors`、事件计数与 `usage`；逐条工具调用请查看 `agy` 会话记录 |
 | 其他 | 不支持（如实标明） | 请查看该 CLI 自己的会话记录 |
 
 Codex 摘要字段（依据 `codex-rs/exec/src/exec_events.rs` 的事件定义，并对照本机真实运行的事件结构）：

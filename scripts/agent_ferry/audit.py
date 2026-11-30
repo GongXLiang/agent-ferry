@@ -208,11 +208,75 @@ def audit_final_json(runner: str, raw_stdout: str) -> dict[str, Any]:
     }
 
 
+def audit_antigravity(raw_stdout: str, workspace: Path | None) -> dict[str, Any]:
+    events = json_events(raw_stdout)
+    if not events:
+        obj = json_object(raw_stdout)
+        if obj:
+            events = [obj]
+    if not events:
+        return {"supported": False, "runner": "antigravity", "reason": "no JSON/stream-json events to inspect"}
+
+    denials: list[dict[str, Any]] = []
+    seen_denials: set[str] = set()
+    errors: list[str] = []
+    usage: dict[str, int] | None = None
+    step_updates = 0
+
+    for event in events:
+        if event.get("type") == "step_update":
+            step_updates += 1
+        if event.get("type") == "error":
+            errors.append(truncate(error_message(event.get("error") or event.get("message") or event) or "stream error", TEXT_LIMIT))
+        elif event.get("status") not in (None, "SUCCESS"):
+            errors.append(truncate(error_message(event.get("error") or event.get("status")) or "run failed", TEXT_LIMIT))
+        usage = _add_usage(usage, event.get("usage"))
+        raw_denials = event.get("denied_actions")
+        if not isinstance(raw_denials, list):
+            continue
+        for item in raw_denials:
+            if isinstance(item, dict):
+                tool = item.get("tool") or item.get("tool_name") or item.get("action") or item.get("name")
+                raw_input = item.get("target") or item.get("command") or item.get("path") or item.get("url") or item.get("input") or item
+                text = raw_input if isinstance(raw_input, str) else json.dumps(raw_input, ensure_ascii=False)
+                key = f"{tool}:{text}"
+                if key in seen_denials:
+                    continue
+                seen_denials.add(key)
+                if len(denials) < 100:
+                    denials.append({"tool": tool, "input": truncate(text, TEXT_LIMIT)})
+            else:
+                text = str(item)
+                if text in seen_denials:
+                    continue
+                seen_denials.add(text)
+                if len(denials) < 100:
+                    denials.append({"tool": None, "input": truncate(text, TEXT_LIMIT)})
+
+    return {
+        "supported": "partial",
+        "runner": "antigravity",
+        "source": "agy --output-format stream-json",
+        "summary": {
+            "events": len(events),
+            "step_updates": step_updates,
+            "permission_denials": len(denials),
+            "errors": len(errors),
+        },
+        "permission_denials": denials,
+        "errors": errors[:100],
+        "usage": usage,
+        "note": "Check denied_actions and the agy conversation log for full tool-call details.",
+    }
+
+
 def audit_output(runner: str, raw_stdout: str, workspace: Path | None) -> dict[str, Any]:
     if runner == "codex":
         return audit_codex(json_events(raw_stdout), workspace)
     if runner in ("claude", "workbuddy"):
         return audit_final_json(runner, raw_stdout)
+    if runner == "antigravity":
+        return audit_antigravity(raw_stdout, workspace)
     return {
         "supported": False,
         "runner": runner,
@@ -227,7 +291,14 @@ def audit_line(audit: dict[str, Any] | None) -> str:
         return f"not supported for {audit.get('runner')}: {audit.get('reason')}"
     summary = audit.get("summary") or {}
     if audit.get("supported") == "partial":
-        return f"partial ({audit.get('source')}): {summary.get('permission_denials', 0)} permission denials, {summary.get('turns')} turns"
+        parts = [f"{summary.get('permission_denials', 0)} permission denials"]
+        if summary.get("turns") is not None:
+            parts.append(f"{summary.get('turns')} turns")
+        if summary.get("errors"):
+            parts.append(f"{summary.get('errors')} errors")
+        if summary.get("events") is not None:
+            parts.append(f"{summary.get('events')} events")
+        return f"partial ({audit.get('source')}): {', '.join(parts)}"
     return (
         f"{summary.get('commands', 0)} commands ({summary.get('failed_commands', 0)} failed, "
         f"{summary.get('declined_commands', 0)} declined); {summary.get('file_changes', 0)} file changes "

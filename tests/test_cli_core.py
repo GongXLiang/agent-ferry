@@ -27,7 +27,7 @@ WRITE_FLAGS = {
     "codex": ["--sandbox", "workspace-write", "-c", "approval_policy=never"],
     "dsh": ["--permission-mode", "workspace-write"],
     "opencode": [],
-    "antigravity": [],  # no --mode flag: agy starts in its own default Agent Mode (Auto)
+    "antigravity": ["--mode", "auto", "--sandbox"],
 }
 FULL_FLAGS = {
     "claude": ["--dangerously-skip-permissions"],
@@ -305,12 +305,53 @@ class PermissionTests(CliTestCase):
         claude = self.run_task("claude", "read", None, {"FAKE_RECORD": str(record_path)}, "30", "--model", "sonnet", "--effort", "low")
         self.assertEqual(claude.returncode, 0, msg=claude.stderr)
         self.assertTrue(self.contains_run(self.record_of()["argv"], ["--model", "sonnet"]))
-        for runner, option in (("grok", ["--model", "x"]), ("claude", ["--web-search", "live"]), ("pi", ["--effort", "high"])):
+        agy = self.run_task("antigravity", "write", None, {"FAKE_RECORD": str(record_path)}, "30",
+                            "--model", "gemini-test", "--effort", "xhigh")
+        self.assertEqual(agy.returncode, 0, msg=agy.stderr)
+        agy_argv = self.record_of()["argv"]
+        for flags in (["--model", "gemini-test"], ["--effort", "xhigh"], ["--mode", "auto", "--sandbox"],
+                      ["--output-format", "stream-json"], ["--disable-slash-commands"]):
+            self.assertTrue(self.contains_run(agy_argv, flags), msg=agy_argv)
+        self.assertIn("--settings", agy_argv)
+        agy_settings = json.loads(agy_argv[agy_argv.index("--settings") + 1])
+        self.assertIn(str(self.workspace), agy_settings["trustedWorkspaces"])
+        self.assertEqual(agy_settings["permissions"]["allow"], ["read_url(*)", "execute_url(*)"])
+        agy_no_web = self.run_task("antigravity", "read", None, {"FAKE_RECORD": str(record_path)}, "30",
+                                   "--web-search", "disabled")
+        self.assertEqual(agy_no_web.returncode, 0, msg=agy_no_web.stderr)
+        agy_no_web_argv = self.record_of()["argv"]
+        agy_no_web_settings = json.loads(agy_no_web_argv[agy_no_web_argv.index("--settings") + 1])
+        self.assertNotIn("permissions", agy_no_web_settings)
+        for runner, option in (("grok", ["--model", "x"]), ("claude", ["--web-search", "live"]), ("pi", ["--effort", "high"]),
+                               ("antigravity", ["--web-search", "cached"])):
             with self.subTest(runner=runner, option=option):
                 refused = self.run_task(runner, "read", None, None, "30", *option)
                 self.assertEqual(refused.returncode, 1)
         bad_effort = self.run_task("codex", "read", None, None, "30", "--effort", "very high")
         self.assertEqual(bad_effort.returncode, 1)
+
+    def test_antigravity_add_dir_and_outside_file(self) -> None:
+        self.onboard_all()
+        outside_dir = self.root / "extra-docs"
+        outside_dir.mkdir()
+        outside_file = outside_dir / "note.md"
+        outside_file.write_text("hello", encoding="utf-8")
+        extra_dir = self.root / "extra-dir"
+        extra_dir.mkdir()
+        dry = self.json_of(self.run_cli(
+            "run", "--runner", "antigravity", "--workspace", str(self.workspace),
+            "--prompt", "inspect", "--file", str(outside_file), "--add-dir", str(extra_dir), "--dry-run",
+        ))
+        argv = dry["command"]
+        self.assertIn("--add-dir", argv)
+        self.assertIn(str(outside_dir.resolve()), argv)
+        self.assertIn(str(extra_dir.resolve()), argv)
+        bad_add_dir = self.run_cli(
+            "run", "--runner", "codex", "--workspace", str(self.workspace),
+            "--prompt", "inspect", "--add-dir", str(extra_dir), "--dry-run",
+        )
+        self.assertEqual(bad_add_dir.returncode, 1)
+        self.assertIn("--add-dir", bad_add_dir.stderr)
 
 
 class RoleTests(CliTestCase):

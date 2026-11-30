@@ -70,27 +70,85 @@ def error_message(value: Any) -> str | None:
     return str(value)
 
 
+def _format_denied_action(item: Any) -> str:
+    if isinstance(item, str):
+        return item.strip()
+    if isinstance(item, dict):
+        tool = item.get("tool") or item.get("tool_name") or item.get("action") or item.get("name") or ""
+        target = item.get("target") or item.get("command") or item.get("path") or item.get("url") or item.get("input") or ""
+        reason = item.get("reason") or item.get("message") or ""
+        parts = [str(p).strip() for p in (tool, target) if p]
+        head = ": ".join(parts) if parts else json.dumps(item, ensure_ascii=False)
+        return f"{head} ({reason})" if reason else head
+    return str(item)
+
+
+def _collect_denied_actions(events: list[dict[str, Any]]) -> list[str]:
+    denied: list[str] = []
+    seen: set[str] = set()
+    for event in events:
+        items = event.get("denied_actions")
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            text = _format_denied_action(item)
+            if text and text not in seen:
+                seen.add(text)
+                denied.append(text)
+    return denied
+
+
 def parse_runner_output(runner: str, raw_out: str, raw_err: str, exit_code: int, previous_session: str | None) -> dict[str, Any]:
     session_id = previous_session
     response = ""
     error: str | None = None
     protocol_ok = True
+    denied_actions: list[str] = []
 
-    if runner in ("claude", "workbuddy", "antigravity"):
+    if runner in ("claude", "workbuddy"):
         obj = json_object(raw_out)
         if not obj:
             protocol_ok = False
             error = "CLI did not return a JSON result"
-        elif runner == "antigravity":
-            session_id = obj.get("conversation_id") or session_id
-            response = str(obj.get("response") or "")
-            if obj.get("status") != "SUCCESS":
-                error = error_message(obj.get("error") or obj.get("status"))
         else:
             session_id = obj.get("session_id") or session_id
             response = str(obj.get("result") or "")
             if obj.get("is_error"):
                 error = response or "CLI reported an error"
+
+    elif runner == "antigravity":
+        events = json_events(raw_out)
+        if not events:
+            obj = json_object(raw_out)
+            if obj:
+                events = [obj]
+        if not events:
+            protocol_ok = False
+            error = "CLI did not return a JSON result"
+        else:
+            result_obj: dict[str, Any] | None = None
+            for event in events:
+                session_id = event.get("conversation_id") or nested_session_id(event) or session_id
+                if event.get("type") == "result":
+                    result_obj = event
+                elif "status" in event or "response" in event:
+                    if result_obj is None or result_obj.get("type") != "result":
+                        result_obj = event
+            denied_actions = _collect_denied_actions(events)
+            if not result_obj:
+                protocol_ok = False
+                error = "CLI did not return a final result event"
+            else:
+                response = str(result_obj.get("response") or result_obj.get("text") or "")
+                status_val = result_obj.get("status")
+                if status_val is not None and status_val != "SUCCESS":
+                    error = error_message(result_obj.get("error") or status_val)
+            if denied_actions and (not response.strip() or error):
+                summary = "; ".join(denied_actions[:5])
+                if len(denied_actions) > 5:
+                    summary += f" (+{len(denied_actions) - 5} more)"
+                detail = f"Denied actions: {summary}"
+                error = f"{error}\n{detail}".strip() if error else detail
 
     elif runner == "grok":
         obj = json_object(raw_out)
@@ -223,4 +281,4 @@ def parse_runner_output(runner: str, raw_out: str, raw_err: str, exit_code: int,
         stderr_detail = raw_err.strip()[-2000:]
         if stderr_detail and error not in stderr_detail:
             error = f"{error}\n{stderr_detail}"
-    return {"status": status, "session_id": session_id, "response": response, "error": error}
+    return {"status": status, "session_id": session_id, "response": response, "error": error, "denied_actions": denied_actions}

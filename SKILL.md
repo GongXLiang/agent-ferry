@@ -62,7 +62,7 @@ DELEGATE onboard --locations recommended --enable codex,claude --default-runner 
 DELEGATE run --runner codex --prompt-file "<任务书.md>" [--workspace "<项目目录>"] [--mode write] [--file <入口文件>]
 ```
 
-3. 想先看命令行时加 `--dry-run`（不启动、不写文件）。Codex 需要实时网页时加 `--web-search live`；它默认用用户配置里的检索方式。
+3. 想先看命令行时加 `--dry-run`（不启动、不写文件）。Codex 需要实时网页时加 `--web-search live`；它默认用用户配置里的检索方式。Antigravity 默认通过按次 `--settings` 放行 URL 工具（可用 `--web-search disabled` 关闭），并支持 `--model`、`--effort`、`--add-dir`。
 4. 运行可能较久（默认超时 3600 秒）。宿主支持后台命令时可以放后台，用 `DELEGATE show latest` 查看状态。
 
 角色：`review`、`critique`、`diagnose` 固定只读；`implement` 默认 `write`。返回 `NEEDS_ROLE_CHOICE`（12）时把 `candidates` 给用户选，需要记住时用 `DELEGATE config --set-role review=<runner|host>`；返回 `USE_HOST`（13）时由你自己开一个全新子 Agent 完成。
